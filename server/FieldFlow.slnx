@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="FieldFlow.Api/FieldFlow.Api.csproj" />
+  <Project Path="FieldFlow.Tests/FieldFlow.Tests.csproj" />
+</Solution>
