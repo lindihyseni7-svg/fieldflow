@@ -1,0 +1,20 @@
+# The whole app: docker compose up --build
+# Only the database, to work on the code: docker compose up db
+services:
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: fieldflow, POSTGRES_PASSWORD: fieldflow }
+    # Only this computer can reach it, because the password is public.
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck: { test: pg_isready -U fieldflow, interval: 2s, retries: 30 }
+  app:
+    build: .
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      ConnectionStrings__Database: Host=db;Database=fieldflow;Username=fieldflow;Password=fieldflow
+    ports: ["127.0.0.1:5070:8080"]
+    healthcheck: { test: "wget -qO- http://127.0.0.1:8080/health", interval: 3s, retries: 30 }
+volumes:
+  db:

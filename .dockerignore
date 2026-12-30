@@ -1,0 +1,7 @@
+**/node_modules
+**/bin
+**/obj
+**/.expo
+**/.env
+server/FieldFlow.Api/wwwroot
+.git
