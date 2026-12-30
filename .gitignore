@@ -1,0 +1,12 @@
+bin/
+obj/
+node_modules/
+.expo/
+dist/
+wwwroot/
+.env
+.env.local
+test-results/
+playwright-report/
+*.user
+expo-env.d.ts
