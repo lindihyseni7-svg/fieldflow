@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "FieldFlow", "slug": "fieldflow", "scheme": "fieldflow", "version": "1.0.0", "orientation": "portrait", "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "ios": { "bundleIdentifier": "online.arlindhyseni.fieldflow", "supportsTablet": true },
+    "android": { "package": "online.arlindhyseni.fieldflow", "adaptiveIcon": { "foregroundImage": "./assets/icon.png", "backgroundColor": "#ff6a13" } },
+    "web": { "output": "single", "bundler": "metro", "favicon": "./assets/icon.png" },
+    "plugins": [
+      ["expo-router", { "asyncRoutes": false }], "expo-secure-store", "expo-font",
+      ["expo-image-picker", { "cameraPermission": "FieldFlow takes photos of the work for the report.", "photosPermission": "FieldFlow adds photos to the report.", "microphonePermission": false }],
+      ["expo-location", { "locationWhenInUsePermission": "FieldFlow saves where a job was started and finished." }]
+    ],
+    "experiments": { "typedRoutes": false }
+  }
+}
