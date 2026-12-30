@@ -1,0 +1,52 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_USER: fieldflow, POSTGRES_PASSWORD: fieldflow }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U fieldflow" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with: { dotnet-version: 10.0.x }
+      - name: Test the server
+        run: dotnet test server/FieldFlow.Tests
+        env: { TEST_DATABASE: Host=localhost;Username=fieldflow;Password=fieldflow }
+
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
+      - name: Check the app
+        working-directory: app
+        run: npm ci && npm run lint && npm test
+      - name: Start the server with the web app
+        run: docker compose up -d --build --wait --wait-timeout 120
+      - name: Test in the browser
+        working-directory: app
+        run: npx playwright install --with-deps chromium && npm run e2e
+      - name: The app for iOS and Android can be built
+        working-directory: app
+        run: npx expo export --platform ios --platform android --output-dir /tmp/phones
+        env: { CI: 1, EXPO_NO_TELEMETRY: 1 }
+      - if: failure()
+        run: docker compose logs app
