@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddDbContext<AppDb>((services, options) => options.UseNpgsql(services.GetRequiredService<IConfiguration>().GetConnectionString("Database"), npgsql => npgsql.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery)).UseSnakeCaseNamingConvention());
+builder.Services.AddDbContext<AppDb>((services, options) => options.UseNpgsql(DatabaseAddress.Read(services.GetRequiredService<IConfiguration>().GetConnectionString("Database")), npgsql => npgsql.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery)).UseSnakeCaseNamingConvention());
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddHostedService<Cleanup>();
 builder.Services.AddOpenApi();
