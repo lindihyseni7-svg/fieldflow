@@ -23,7 +23,7 @@ async function openWithoutConnection() {
 export default function Layout() {
   const theme = useTheme();
   const [isReady, problem] = useFonts({ "Barlow-Medium": Barlow_500Medium, "Barlow-Bold": Barlow_700Bold, "BarlowCondensed-Bold": BarlowCondensed_700Bold });
-  useEffect(() => { if (isReady && Platform.OS === "web" && !__DEV__) void openWithoutConnection(); }, [isReady]);
+  useEffect(() => { if ((isReady || problem) && Platform.OS === "web" && !__DEV__) void openWithoutConnection(); }, [isReady, problem]);
   if (!isReady && !problem) return null;
   return <SafeAreaProvider><StoreProvider><StatusBar style="dark" /><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.page } }} /></StoreProvider></SafeAreaProvider>;
 }
