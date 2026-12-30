@@ -10,12 +10,14 @@ WORKDIR /server
 COPY server/FieldFlow.Api/FieldFlow.Api.csproj FieldFlow.Api/
 RUN dotnet restore FieldFlow.Api
 COPY server/FieldFlow.Api FieldFlow.Api
-COPY --from=web /static FieldFlow.Api/wwwroot
 RUN dotnet publish FieldFlow.Api -c Release --no-restore -o /out
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine
 WORKDIR /app
 COPY --from=api /out .
+# Not before "publish", which leaves out the fonts because Expo puts them into a folder called "node_modules".
+COPY --from=web /static wwwroot
+RUN apk add --no-cache krb5-libs
 USER $APP_UID
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "FieldFlow.Api.dll"]
