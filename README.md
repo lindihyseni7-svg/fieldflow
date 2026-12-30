@@ -106,7 +106,7 @@ Tests: `dotnet test server/FieldFlow.Tests` needs PostgreSQL (`TEST_DATABASE`), 
 
 | Setting | What it is for |
 |---|---|
-| `ConnectionStrings__Database` | For example `Host=…;Database=fieldflow;Username=…;Password=…;SSL Mode=Require` |
+| `ConnectionStrings__Database` | The address of the database, as `postgresql://…` or `Host=…` |
 | `App__BehindProxy` | `true` behind a proxy, for example on Render |
 
 ## Limits
