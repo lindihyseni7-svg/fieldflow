@@ -97,14 +97,145 @@ public sealed class ApiTests : IAsyncLifetime
         var job = await office.AddJobAsync(worker.Id, "Valve <b>");
         await worker.SyncAsync(0, Action(job, "Start"));
         app.Clock.Pass(TimeSpan.FromMinutes(75));
-        var address = Jobs(await worker.SyncAsync(0, Action(job, "Finish", text: "Repaired & <script>"))).Single().GetProperty("report").GetString()!;
+        var address = Jobs(await worker.SyncAsync(0, Action(job, "Finish", text: "Repaired & <script>"))).Single().GetProperty("page").GetString()!;
         var visitor = app.CreateClient();
         var page = await visitor.GetStringAsync(address);
         Assert.Contains("1 h 15 min", page);
         Assert.Contains("Repaired &amp; &lt;script&gt;", page);
         Assert.Contains("Valve &lt;b&gt;", page);
+        Task<HttpResponseMessage> Rate(int stars) => visitor.PostAsync(address, new FormUrlEncodedContent([new("stars", $"{stars}"), new("opinion", "Good <b>")]));
+        await Rate(9);
+        await Rate(4);
+        await Rate(1);
+        var rated = Jobs(await office.SyncAsync()).Single();
+        Assert.Equal((4, "Good <b>"), (rated.GetProperty("stars").GetInt32(), rated.GetProperty("opinion").GetString()));
+        Assert.Contains("Good &lt;b&gt;", await visitor.GetStringAsync(address));
         (await office.Client.PostAsync($"/api/jobs/{job}/reopen", null)).EnsureSuccessStatusCode();
-        Assert.Equal(HttpStatusCode.NotFound, (await visitor.GetAsync(address)).StatusCode);
+        Assert.DoesNotContain("Repaired", await visitor.GetStringAsync(address));
+        Assert.Equal(HttpStatusCode.NotFound, (await visitor.GetAsync(address + "x")).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_customer_sees_who_comes()
+    {
+        var office = await app.OfficeAsync();
+        var worker = await app.WorkerAsync(office);
+        var job = await office.AddJobAsync(worker.Id);
+        var address = Jobs(await worker.SyncAsync()).Single().GetProperty("page").GetString()!;
+        var visitor = app.CreateClient();
+        Assert.Contains("Driton comes on Monday, 15 March at 08:30", await visitor.GetStringAsync(address));
+        await worker.SyncAsync(0, Action(job, "Leave"));
+        Assert.Contains("Driton is on the way", await visitor.GetStringAsync(address));
+        await visitor.PostAsync(address, new FormUrlEncodedContent([new("stars", "1")]));
+        Assert.Equal(JsonValueKind.Null, Jobs(await office.SyncAsync()).Single().GetProperty("stars").ValueKind);
+    }
+
+    [Fact]
+    public async Task A_customer_asks_for_a_visit_and_writes_to_the_team()
+    {
+        var office = await app.OfficeAsync();
+        var worker = await app.WorkerAsync(office);
+        var page = office.Me.GetProperty("requestPage").GetString()!;
+        Assert.Equal(JsonValueKind.Null, worker.Me.GetProperty("requestPage").ValueKind);
+        var visitor = app.CreateClient();
+        Assert.Contains("How can we help you?", await visitor.GetStringAsync(page));
+        Task<HttpResponseMessage> Ask(string what, string website = "", string day = "2027-03-18") => visitor.PostAsync(page, new FormUrlEncodedContent([new("what", what), new("name", "Nora <b>"), new("address", "Rr. UCK 1"), new("phone", "044 111 222"), new("type", "Water"), new("day", day), new("website", website)]));
+        Assert.Equal(HttpStatusCode.BadRequest, (await Ask("")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Ask("Leak", day: "2029-01-01")).StatusCode);
+        await Ask("Buy my pills", "http://spam.example.com");
+        Assert.Empty(Jobs(await office.SyncAsync()));
+        var answer = await Ask("Leak in the kitchen");
+        var visit = answer.RequestMessage!.RequestUri!.AbsolutePath;
+        Assert.Contains("Your request has arrived", await answer.Content.ReadAsStringAsync());
+        var job = Assert.Single(Jobs(await office.SyncAsync()));
+        Assert.True(job.GetProperty("isRequest").GetBoolean());
+
+        await visitor.PostAsync(visit + "/message", new FormUrlEncodedContent([new("text", "Is <i>Thursday</i> fine?")]));
+        var id = job.GetProperty("id").GetGuid();
+        (await office.Client.PostAsJsonAsync($"/api/jobs/{id}/move", new { plannedFor = "2027-03-18", memberId = worker.Id, plannedTime = "10:00:00" })).EnsureSuccessStatusCode();
+        app.Clock.Pass(TimeSpan.FromMinutes(1));
+        await worker.SyncAsync(0, Action(id, "Answer", text: "Yes, I come at ten"));
+        var shown = await visitor.GetStringAsync(visit);
+        Assert.Contains("Is &lt;i&gt;Thursday&lt;/i&gt; fine?", shown);
+        Assert.Contains("Yes, I come at ten", shown);
+        Assert.Contains("Driton comes on Thursday, 18 March at 10:00", shown);
+        Assert.Equal(["Requested", "Message", "Changed", "Assigned", "Answer"], Jobs(await office.SyncAsync()).Single().GetProperty("events").EnumerateArray().Select(x => x.GetProperty("kind").GetString()!));
+    }
+
+    [Fact]
+    public async Task The_place_is_known_only_on_the_way()
+    {
+        var office = await app.OfficeAsync();
+        var worker = await app.WorkerAsync(office);
+        var job = await office.AddJobAsync(worker.Id);
+        Task<HttpResponseMessage> Tell() => worker.Client.PutAsJsonAsync("/api/place", new { latitude = 42.66, longitude = 21.16 });
+        async Task<JsonElement> PlaceAsync() => (await office.SyncAsync()).GetProperty("members").EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == worker.Id).GetProperty("latitude");
+        Assert.Equal(HttpStatusCode.Conflict, (await Tell()).StatusCode);
+        await worker.SyncAsync(0, Action(job, "Leave"));
+        (await Tell()).EnsureSuccessStatusCode();
+        Assert.Equal(42.66, (await PlaceAsync()).GetDouble());
+        await worker.SyncAsync(0, Action(job, "Arrive"));
+        Assert.Equal(JsonValueKind.Null, (await PlaceAsync()).ValueKind);
+        Assert.Equal(HttpStatusCode.Conflict, (await Tell()).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_phone_hears_of_a_change_at_once()
+    {
+        var office = await app.OfficeAsync();
+        var worker = await app.WorkerAsync(office);
+        var version = (await worker.SyncAsync()).GetProperty("version").GetInt64();
+        var waits = worker.Client.GetFromJsonAsync<JsonElement>($"/api/wait?since={version}");
+        await Task.Delay(300);
+        Assert.False(waits.IsCompleted);
+        await office.AddJobAsync(worker.Id);
+        Assert.True((await waits.WaitAsync(TimeSpan.FromSeconds(5))).GetProperty("isNew").GetBoolean());
+        Assert.True((await worker.Client.GetFromJsonAsync<JsonElement>($"/api/wait?since={version}")).GetProperty("isNew").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Devices_and_skills_belong_to_one_team()
+    {
+        var office = await app.OfficeAsync();
+        var worker = await app.WorkerAsync(office);
+        var stranger = await app.OfficeAsync();
+        object device = new { name = "Boiler", customer = "Drita", address = "Rr. Garibaldi 21", type = "Heating", everyMonths = 12, installedOn = "2026-01-01" };
+        Assert.Equal(HttpStatusCode.Forbidden, (await worker.Client.PostAsJsonAsync("/api/assets", device)).StatusCode);
+        var asset = (await (await office.Client.PostAsJsonAsync("/api/assets", device)).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        Assert.Equal(HttpStatusCode.NotFound, (await stranger.Client.PutAsJsonAsync($"/api/assets/{asset}", device)).StatusCode);
+        object job = new { title = "Service", customer = "Drita", address = "Rr. Garibaldi 21", plannedFor = "2027-03-15", memberId = worker.Id, assetId = asset, needs = new[] { "Gas meter", " " }, minutes = 90 };
+        Assert.Equal(HttpStatusCode.BadRequest, (await stranger.Client.PostAsJsonAsync("/api/jobs", job)).StatusCode);
+        Assert.Empty((await worker.SyncAsync()).GetProperty("assets").EnumerateArray());
+        (await office.Client.PostAsJsonAsync("/api/jobs", job)).EnsureSuccessStatusCode();
+        var seen = await worker.SyncAsync();
+        Assert.Single(seen.GetProperty("assets").EnumerateArray());
+        Assert.Equal(["Gas meter"], Jobs(seen).Single().GetProperty("needs").EnumerateArray().Select(x => x.GetString()!));
+
+        object skills = new { skills = new[] { "Water" }, tools = new[] { "Gas meter" }, awayUntil = "2027-03-20" };
+        Assert.Equal(HttpStatusCode.Forbidden, (await worker.Client.PutAsJsonAsync($"/api/team/members/{worker.Id}", skills)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await stranger.Client.PutAsJsonAsync($"/api/team/members/{worker.Id}", skills)).StatusCode);
+        (await office.Client.PutAsJsonAsync($"/api/team/members/{worker.Id}", skills)).EnsureSuccessStatusCode();
+        Assert.Equal("2027-03-20", (await worker.SyncAsync()).GetProperty("members")[0].GetProperty("awayUntil").GetString());
+        (await office.Client.DeleteAsync($"/api/assets/{asset}")).EnsureSuccessStatusCode();
+        Assert.Equal(JsonValueKind.Null, Jobs(await worker.SyncAsync(seen.GetProperty("version").GetInt64())).Single().GetProperty("assetId").ValueKind);
+    }
+
+    [Fact]
+    public async Task The_office_moves_a_job_in_the_plan()
+    {
+        var office = await app.OfficeAsync();
+        var worker = await app.WorkerAsync(office);
+        var job = await office.AddJobAsync(null);
+        Task<HttpResponseMessage> Move(Person who, Guid? member, string day) => who.Client.PostAsJsonAsync($"/api/jobs/{job}/move", new { plannedFor = day, memberId = member });
+        Assert.Equal(HttpStatusCode.Forbidden, (await Move(worker, worker.Id, "2027-03-17")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Move(await app.OfficeAsync(), null, "2027-03-17")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Move(office, Guid.NewGuid(), "2027-03-17")).StatusCode);
+        (await Move(office, worker.Id, "2027-03-17")).EnsureSuccessStatusCode();
+        var moved = Jobs(await worker.SyncAsync()).Single();
+        Assert.Equal(("2027-03-17", "08:30:00"), (moved.GetProperty("plannedFor").GetString(), moved.GetProperty("plannedTime").GetString()));
+        await worker.SyncAsync(0, Action(job, "Start"));
+        Assert.Equal(HttpStatusCode.Conflict, (await Move(office, null, "2027-03-18")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await worker.Client.GetAsync("/api/places?q=Prishtina")).StatusCode);
     }
 
     [Fact]
@@ -171,12 +302,12 @@ public sealed class ApiTests : IAsyncLifetime
     public async Task The_demo_shows_both_sides_and_goes_away()
     {
         var driton = await app.SignInAsync("/api/account/demo", new { role = "Worker" });
-        Assert.Equal(4, Jobs(await driton.SyncAsync()).Length);
+        Assert.Equal(8, Jobs(await driton.SyncAsync()).Length);
         var switched = await (await driton.Client.PostAsync("/api/account/demo/switch", null)).Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("Manager", switched.GetProperty("me").GetProperty("role").GetString());
         var office = app.CreateClient();
         office.DefaultRequestHeaders.Authorization = new("Bearer", switched.GetProperty("token").GetString());
-        Assert.Equal(8, Jobs(await new Person(office, default).SyncAsync()).Length);
+        Assert.Equal(23, Jobs(await new Person(office, default).SyncAsync()).Length);
         app.Clock.Pass(TimeSpan.FromHours(25));
         await app.WithDbAsync(async db => { await Cleanup.RunAsync(db, app.Clock.Now); return 0; });
         Assert.Equal(HttpStatusCode.Unauthorized, (await office.GetAsync("/api/account/me")).StatusCode);
