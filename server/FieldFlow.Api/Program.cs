@@ -14,6 +14,8 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddDbContext<AppDb>((services, options) => options.UseNpgsql(DatabaseAddress.Read(services.GetRequiredService<IConfiguration>().GetConnectionString("Database")), npgsql => npgsql.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery)).UseSnakeCaseNamingConvention());
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddHttpClient<Places>(http => http.Timeout = TimeSpan.FromSeconds(8));
+builder.Services.AddSingleton<Changes>();
 builder.Services.AddHostedService<Cleanup>();
 builder.Services.AddOpenApi();
 // Only for files that are the same for everybody. An answer with a secret in it is better not compressed.
@@ -26,6 +28,9 @@ builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = 429;
     options.OnRejected = async (context, cancel) => await context.HttpContext.Response.WriteAsJsonAsync(new { detail = "That was too often. Wait a minute." }, cancel);
+    // The pages of customers, who have no account.
+    options.AddPolicy("customer", http => RateLimitPartition.GetFixedWindowLimiter(http.Connection.RemoteIpAddress?.ToString() ?? "", _ => new() { Window = TimeSpan.FromMinutes(1), PermitLimit = 8 }));
+    options.AddPolicy("places", http => RateLimitPartition.GetFixedWindowLimiter(http.Connection.RemoteIpAddress?.ToString() ?? "", _ => new() { Window = TimeSpan.FromMinutes(1), PermitLimit = 20 }));
     options.AddPolicy("sign-in", http => RateLimitPartition.GetFixedWindowLimiter(http.Connection.RemoteIpAddress?.ToString() ?? "", _ => new() { Window = TimeSpan.FromMinutes(1), PermitLimit = http.RequestServices.GetRequiredService<IConfiguration>().GetValue("App:SignInsPerMinute", 10) }));
 });
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
@@ -50,7 +55,7 @@ app.Use((http, next) =>
     headers.XFrameOptions = "DENY";
     headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
     // Styles are written into the page by React Native. Photos that wait on the phone are "data:" and "blob:".
-    headers.ContentSecurityPolicy = "default-src 'self'; img-src 'self' data: blob:; connect-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
+    headers.ContentSecurityPolicy = "default-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org; connect-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
     return next();
 });
 app.UseResponseCompression();
@@ -64,11 +69,16 @@ if (app.Environment.IsDevelopment()) app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
+app.UseChanges();
 app.MapGet("/health", async (AppDb db, CancellationToken cancel) => { await db.Teams.AnyAsync(cancel); return new { Status = "ok" }; });
 app.MapOpenApi("/api/description");
 app.MapAccounts();
 app.MapSync();
 app.MapJobs();
+app.MapLive();
+app.MapAssets();
+app.MapRequests();
+app.MapPlaces();
 app.MapReport();
 app.Map("/api/{**rest}", () => Results.Json(new { detail = "There is nothing at this address." }, statusCode: 404));
 app.MapFallbackToFile("index.html");

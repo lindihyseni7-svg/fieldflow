@@ -26,6 +26,7 @@ public sealed class Cleanup(IServiceScopeFactory scopes, TimeProvider time, ILog
         await db.Teams.Where(x => x.IsDemo && x.CreatedAt < now.AddDays(-1)).ExecuteDeleteAsync(cancel);
         await db.Sessions.Where(x => x.UsedAt < now - Tokens.LivesUnused).ExecuteDeleteAsync(cancel);
         await db.Photos.Where(x => x.JobId == null && x.ReceivedAt < now.AddDays(-2)).ExecuteDeleteAsync(cancel);
+        await db.Members.Where(x => x.SeenAt < now.AddHours(-1)).ExecuteUpdateAsync(set => set.SetProperty(x => x.Latitude, (double?)null).SetProperty(x => x.Longitude, (double?)null).SetProperty(x => x.SeenAt, (DateTime?)null), cancel);
         await db.HandledActions.Where(x => x.At < now.AddDays(-60)).ExecuteDeleteAsync(cancel);
     }
 }
