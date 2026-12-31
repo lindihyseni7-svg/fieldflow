@@ -1,18 +1,17 @@
 import { Redirect, useLocalSearchParams } from "expo-router";
-import { Back } from "../../parts/back";
-import { SyncBar } from "../../parts/frame";
-import { JobHead, JobView } from "../../parts/job-view";
-import { Page, Txt } from "../../parts/ui";
+import { HeadLine, JobView, NextStep } from "../../parts/job-view";
+import { Cheer } from "../../parts/motion";
+import { Shell } from "../../parts/shell";
+import { Txt } from "../../parts/ui";
 import { useStore } from "../../store";
-import { useTheme } from "../../theme";
 
 export default function JobPage() {
-  const theme = useTheme();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, isNew } = useLocalSearchParams<{ id: string; isNew?: string }>();
   const { me, jobs } = useStore();
   const job = jobs.find((one) => one.id === id);
   if (me === undefined) return null;
   if (me === null) return <Redirect href="/" />;
-  if (!job) return <Page title="Job" head={<><Back /><Txt kind="title" level={1} color={theme.black}>This job is not on your list</Txt></>} bar={<SyncBar />}><Txt>The office can have given it to somebody else.</Txt></Page>;
-  return <Page title={job.title} head={<><Back /><JobHead job={job} /></>} bar={<SyncBar />}><JobView job={job} /></Page>;
+  if (!job) return <Shell isBack title="This job is not on your list"><Txt>The office can have given it to somebody else.</Txt></Shell>;
+  const hasStep = job.memberId === me.id && (job.status === "Open" || job.status === "Started");
+  return <Shell isBack title={job.title} lead={<HeadLine job={job} />} footer={hasStep ? <NextStep job={job} /> : undefined}>{isNew && job.status === "Done" && <Cheer />}<JobView job={job} /></Shell>;
 }
