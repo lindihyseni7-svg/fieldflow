@@ -152,7 +152,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [isSharing]);
 
   const doing = useMemo<Pick<Store, "hideFresh" | "markSeen" | "share" | "signIn" | "signOut" | "act" | "addPhoto" | "ask" | "sync" | "forgetRefused">>(() => ({
-    signIn: async (path, body) => { const answer = await call<SignedIn>(now.current.token, "POST", `/account/${path}`, body); await writeToken(answer.token); await AsyncStorage.setItem("me", JSON.stringify(answer.me)); await enter(answer); await sync(); },
+    // Nobody waits for the jobs here. Whoever calls this opens the first page afterwards, and by then somebody can already be further.
+    signIn: async (path, body) => { const answer = await call<SignedIn>(now.current.token, "POST", `/account/${path}`, body); await writeToken(answer.token); await AsyncStorage.setItem("me", JSON.stringify(answer.me)); await enter(answer); void sync(); },
     signOut: async () => { await sync(); await call(now.current.token, "POST", "/account/logout").catch(() => undefined); await leave(); },
     act: (action) => { remember({ ...now.current.memory, waiting: [...now.current.memory.waiting, { ...action, id: randomUUID(), at: new Date().toISOString() }] }); void sync(); },
     addPhoto: async (jobId, uri) => { const photoId = randomUUID(); await keepPhoto(photoId, uri); remember({ ...now.current.memory, waiting: [...now.current.memory.waiting, { id: randomUUID(), at: new Date().toISOString(), jobId, kind: "Photo", photoId }] }); void sync(); },
