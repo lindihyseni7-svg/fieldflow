@@ -3,18 +3,24 @@ import { randomUUID } from "expo-crypto";
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppState, Platform } from "react-native";
 import { call, home, Problem } from "./api";
-import { empty, merge, visibleJobs } from "./core/memory";
-import type { Action, Job, Me, Member, Memory, Refused, SyncAnswer } from "./core/types";
+import { empty, merge, readMemory, visibleJobs } from "./core/memory";
+import { newsOf, type News } from "./core/news";
+import type { Action, Asset, Job, Me, Member, Memory, Refused, SyncAnswer } from "./core/types";
 import { dropPhoto, keepPhoto, sendPhoto } from "./platform/photos";
+import { followPlace } from "./platform/place";
 import { readToken, writeToken } from "./platform/token";
 
 type SignedIn = { token: string; me: Me };
 type Store = {
   /** Undefined while the phone looks if somebody is signed in. */
-  me: Me | null | undefined; jobs: Job[]; members: Member[]; waiting: number; refused: Refused[]; isOffline: boolean;
+  me: Me | null | undefined; jobs: Job[]; members: Member[]; assets: Asset[]; waiting: Action[]; refused: Refused[]; isOffline: boolean;
   signIn: (path: string, body?: unknown) => Promise<void>; signOut: () => Promise<void>; act: (action: Omit<Action, "id" | "at">) => void; addPhoto: (jobId: string, uri: string) => Promise<void>;
   /** For the office: asks the server now, and then gets the new jobs. */
   ask: <T>(method: string, path: string, body?: unknown) => Promise<T>; sync: () => Promise<void>; forgetRefused: () => void;
+  /** Something that has just come in, for a moment. */
+  fresh: News | null; hideFresh: () => void; seenUntil: string; markSeen: () => void;
+  /** Does the office see on the map where this person drives? Only until they arrive. */
+  isSharing: boolean; share: (isOn: boolean) => void;
 };
 
 const Context = createContext<Store | null>(null);
@@ -25,6 +31,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [memory, setMemory] = useState<Memory>(empty);
   const [isOffline, setIsOffline] = useState(false);
+  const [fresh, setFresh] = useState<News | null>(null);
+  const [seenUntil, setSeenUntil] = useState("");
+  const [wantsSharing, setWantsSharing] = useState(false);
   // The same values for work that goes on between two pictures of the screen.
   const now = useRef<{ me: Me | null; token: string | null; memory: Memory; running: Promise<void> | null; again: boolean }>({ me: null, token: null, memory: empty, running: null, again: false });
   const writes = useRef(Promise.resolve());
@@ -38,9 +47,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const enter = useCallback(async ({ token, me: person }: SignedIn) => {
-    const text = await AsyncStorage.getItem(memoryKey(person));
+    const [text, seen] = await Promise.all([AsyncStorage.getItem(memoryKey(person)), AsyncStorage.getItem(`seen.${person.id}`)]);
+    setSeenUntil(seen ?? new Date(Date.now() - 3_600_000).toISOString());
+    setFresh(null);
     now.current = { ...now.current, me: person, token };
-    now.current.memory = text ? JSON.parse(text) as Memory : empty;
+    now.current.memory = readMemory(text);
     setMemory(now.current.memory);
     setMe(person);
   }, []);
@@ -51,6 +62,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     now.current = { ...now.current, me: null, token: null, memory: empty };
     setMe(null);
     setMemory(empty);
+    setWantsSharing(false);
     await writes.current;
     await writeToken(null);
     await AsyncStorage.removeItem("me");
@@ -75,7 +87,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       const answer = await call<SyncAnswer>(token, "POST", "/sync", { since: now.current.memory.version, actions: batch });
       if (!isSame()) return;
-      remember(merge(now.current.memory, batch, answer));
+      const old = now.current.memory;
+      remember(merge(old, batch, answer));
+      if (old.version > 0) {
+        const known = new Set(newsOf(Object.values(old.jobs), person).map(({ event }) => event.id));
+        const first = newsOf(answer.jobs, person).find(({ event }) => !known.has(event.id));
+        if (first) setFresh(first);
+      }
       for (const { id, kind, photoId } of batch) if (kind === "Photo" && photoId && !lost.has(id)) await dropPhoto(photoId).catch(() => undefined);
       setIsOffline(false);
       if (now.current.memory.waiting.length > 0) now.current.again = true;
@@ -104,22 +122,46 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const isIn = me != null;
   useEffect(() => {
     if (!isIn) return;
+    let isHere = true;
+    // The server answers when something happens, so changes are here at once.
+    const listen = async () => {
+      while (isHere) {
+        const { token, memory: { version } } = now.current;
+        let pause = 300;
+        if (AppState.currentState === "background" || !token) pause = 3000;
+        else try { if ((await call<{ isNew: boolean }>(token, "GET", `/wait?since=${version}`, undefined, 40_000)).isNew && isHere) await sync(); } catch { pause = 5000; }
+        await new Promise((resolve) => setTimeout(resolve, pause));
+      }
+    };
+    void listen();
+    // If that does not work, for example behind an old proxy.
     const timer = setInterval(() => { if (AppState.currentState !== "background") void sync(); }, 20_000);
     const state = AppState.addEventListener("change", (next) => { if (next === "active") void sync(); });
     const online = () => void sync();
     if (Platform.OS === "web") window.addEventListener("online", online);
-    return () => { clearInterval(timer); state.remove(); if (Platform.OS === "web") window.removeEventListener("online", online); };
+    return () => { isHere = false; clearInterval(timer); state.remove(); if (Platform.OS === "web") window.removeEventListener("online", online); };
   }, [isIn, sync]);
 
-  const doing = useMemo<Pick<Store, "signIn" | "signOut" | "act" | "addPhoto" | "ask" | "sync" | "forgetRefused">>(() => ({
+  const isOnWay = isIn && Object.values(memory.jobs).some((job) => job.memberId === me.id && job.status === "Open" && job.leftAt && !job.arrivedAt) && !memory.waiting.some(({ kind }) => kind === "Arrive" || kind === "Start" || kind === "Finish");
+  const isSharing = wantsSharing && isOnWay;
+  useEffect(() => {
+    if (!isSharing) return;
+    const { token } = now.current;
+    const stop = followPlace((place) => { void call(token, "PUT", "/place", place).catch(() => undefined); }, () => setWantsSharing(false));
+    return () => { stop(); void call(token, "DELETE", "/place").catch(() => undefined); };
+  }, [isSharing]);
+
+  const doing = useMemo<Pick<Store, "hideFresh" | "markSeen" | "share" | "signIn" | "signOut" | "act" | "addPhoto" | "ask" | "sync" | "forgetRefused">>(() => ({
     signIn: async (path, body) => { const answer = await call<SignedIn>(now.current.token, "POST", `/account/${path}`, body); await writeToken(answer.token); await AsyncStorage.setItem("me", JSON.stringify(answer.me)); await enter(answer); await sync(); },
     signOut: async () => { await sync(); await call(now.current.token, "POST", "/account/logout").catch(() => undefined); await leave(); },
     act: (action) => { remember({ ...now.current.memory, waiting: [...now.current.memory.waiting, { ...action, id: randomUUID(), at: new Date().toISOString() }] }); void sync(); },
     addPhoto: async (jobId, uri) => { const photoId = randomUUID(); await keepPhoto(photoId, uri); remember({ ...now.current.memory, waiting: [...now.current.memory.waiting, { id: randomUUID(), at: new Date().toISOString(), jobId, kind: "Photo", photoId }] }); void sync(); },
     ask: async <T,>(method: string, path: string, body?: unknown) => { const answer = await call<T>(now.current.token, method, path, body); await sync(); return answer; },
+    hideFresh: () => setFresh(null), share: setWantsSharing,
+    markSeen: () => { const at = new Date().toISOString(); setSeenUntil(at); if (now.current.me) void AsyncStorage.setItem(`seen.${now.current.me.id}`, at).catch(() => undefined); },
     sync, forgetRefused: () => remember({ ...now.current.memory, refused: [] }),
   }), [enter, leave, remember, sync]);
-  const store = useMemo<Store>(() => ({ ...doing, me, members: memory.members, jobs: visibleJobs(memory, me?.name ?? ""), waiting: memory.waiting.length, refused: memory.refused, isOffline }), [doing, me, memory, isOffline]);
+  const store = useMemo<Store>(() => ({ ...doing, me, members: memory.members, assets: memory.assets, fresh, seenUntil, isSharing, jobs: visibleJobs(memory, me?.name ?? ""), waiting: memory.waiting, refused: memory.refused, isOffline }), [doing, me, memory, isOffline, fresh, seenUntil, isSharing]);
 
   return <Context value={store}>{children}</Context>;
 }
