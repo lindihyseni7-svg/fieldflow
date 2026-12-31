@@ -8,10 +8,10 @@ export class Problem extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-export async function call<T>(token: string | null, method: string, path: string, body?: unknown): Promise<T> {
+export async function call<T>(token: string | null, method: string, path: string, body?: unknown, limit = 20_000): Promise<T> {
   // Without a limit, a weak signal could keep the app waiting for ever.
   const stop = new AbortController();
-  const timer = setTimeout(() => stop.abort(), 20_000);
+  const timer = setTimeout(() => stop.abort(), limit);
   let answer: Response;
   let text: string;
   try {
