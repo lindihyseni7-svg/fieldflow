@@ -1,6 +1,6 @@
-import { Barlow_500Medium } from "@expo-google-fonts/barlow/500Medium";
-import { Barlow_700Bold } from "@expo-google-fonts/barlow/700Bold";
-import { BarlowCondensed_700Bold } from "@expo-google-fonts/barlow-condensed/700Bold";
+import { BricolageGrotesque_700Bold } from "@expo-google-fonts/bricolage-grotesque/700Bold";
+import { Figtree_500Medium } from "@expo-google-fonts/figtree/500Medium";
+import { Figtree_700Bold } from "@expo-google-fonts/figtree/700Bold";
 import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -22,8 +22,8 @@ async function openWithoutConnection() {
 
 export default function Layout() {
   const theme = useTheme();
-  const [isReady, problem] = useFonts({ "Barlow-Medium": Barlow_500Medium, "Barlow-Bold": Barlow_700Bold, "BarlowCondensed-Bold": BarlowCondensed_700Bold });
+  const [isReady, problem] = useFonts({ "Figtree-Medium": Figtree_500Medium, "Figtree-Bold": Figtree_700Bold, "Bricolage-Bold": BricolageGrotesque_700Bold });
   useEffect(() => { if ((isReady || problem) && Platform.OS === "web" && !__DEV__) void openWithoutConnection(); }, [isReady, problem]);
   if (!isReady && !problem) return null;
-  return <SafeAreaProvider><StoreProvider><StatusBar style="dark" /><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.page } }} /></StoreProvider></SafeAreaProvider>;
+  return <SafeAreaProvider><StoreProvider><StatusBar style="auto" /><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.page } }} /></StoreProvider></SafeAreaProvider>;
 }
