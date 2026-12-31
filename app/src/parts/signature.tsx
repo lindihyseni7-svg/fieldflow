@@ -14,10 +14,10 @@ export function SignatureField({ value, onChange }: { value: string; onChange: (
   };
   return (
     <View onStartShouldSetResponder={() => true} onMoveShouldSetResponder={() => true} onResponderTerminationRequest={() => false} onResponderGrant={add("M")} onResponderMove={add("L")} role="img" aria-label={value ? "Signature" : "Field for the signature. Writing the name is enough if you can’t draw."} onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}
-      style={[{ aspectRatio: 300 / 120, backgroundColor: "#ffffff", borderWidth: 2, borderColor: theme.quiet, borderRadius: 4, overflow: "hidden" }, { touchAction: "none", cursor: "crosshair", userSelect: "none" } as object]}>
+      style={[{ aspectRatio: 300 / 120, backgroundColor: "#ffffff", borderWidth: 2, borderColor: theme.edge, borderRadius: 18, overflow: "hidden" }, { touchAction: "none", cursor: "crosshair", userSelect: "none" } as object]}>
       <View pointerEvents="none" style={{ flex: 1 }}><SignatureLines path={value} /></View>
     </View>
   );
 }
 
-export const SignatureLines = ({ path }: { path: string }) => <Svg width="100%" height="100%" viewBox="0 0 300 120"><Path d="M20 95 H280" stroke="#c5cacd" strokeWidth={1} /><Path d={path || "M0 0"} stroke="#15130f" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>;
+export const SignatureLines = ({ path }: { path: string }) => <Svg width="100%" height="100%" viewBox="0 0 300 120"><Path d="M20 95 H280" stroke="#d3e0eb" strokeWidth={1} /><Path d={path || "M0 0"} stroke="#10243a" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>;
