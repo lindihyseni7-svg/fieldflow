@@ -12,8 +12,9 @@ public static class AccountEndpoints
     public sealed record NewTeam([Required, StringLength(80)] string Team, [Required, StringLength(80)] string Name, [Required, EmailAddress, StringLength(254)] string Email, [Required, StringLength(100, MinimumLength = 8, ErrorMessage = "The password needs at least 8 letters.")] string Password);
     public sealed record Join([Required, StringLength(12)] string Code, [Required, StringLength(80)] string Name, [Required, EmailAddress, StringLength(254)] string Email, [Required, StringLength(100, MinimumLength = 8, ErrorMessage = "The password needs at least 8 letters.")] string Password);
     public sealed record SignIn([Required, StringLength(254)] string Email, [Required, StringLength(100)] string Password);
-    public sealed record DemoRole(Role Role);
-    public sealed record MeAnswer(Guid Id, string Name, string Email, Role Role, string Team, string? Code, bool IsDemo);
+    public sealed record DemoRole(Role Role, [Range(-840, 840)] int Offset = 0);
+    public sealed record MemberInput(List<JobType>? Skills, List<string>? Tools, DateOnly? AwayUntil);
+    public sealed record MeAnswer(Guid Id, string Name, string Email, Role Role, string Team, string? Code, string? RequestPage, bool IsDemo);
     public sealed record SignedIn(string Token, MeAnswer Me);
 
     private const int MostMembers = 30, MostDemos = 60;
@@ -47,6 +48,18 @@ public static class AccountEndpoints
             await db.SaveChangesAsync(cancel);
             return new { found.Code };
         });
+        team.MapPut("/members/{id:guid}", async (Guid id, MemberInput body, Me me, AppDb db, CancellationToken cancel) =>
+        {
+            var tools = (body.Tools ?? []).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (tools.Count > 20 || tools.Any(x => x.Length > 60)) throw Problem.BadInput("A person can have 20 tools with 60 letters each.");
+            await using var transaction = await db.Database.BeginTransactionAsync(cancel);
+            await db.NextVersionAsync(me.MustBeManager().TeamId, cancel);
+            var member = await db.Members.SingleOrDefaultAsync(x => x.Id == id && x.TeamId == me.TeamId, cancel) ?? throw Problem.NotFound();
+            (member.Skills, member.Tools, member.AwayUntil) = ([.. (body.Skills ?? []).Distinct()], tools, body.AwayUntil);
+            await db.SaveChangesAsync(cancel);
+            await transaction.CommitAsync(cancel);
+            return Results.NoContent();
+        });
         team.MapDelete("/members/{id:guid}", async (Guid id, Me me, AppDb db, TimeProvider time, CancellationToken cancel) =>
         {
             var member = await db.Members.SingleOrDefaultAsync(x => x.Id == id && x.TeamId == me.MustBeManager().TeamId && x.Role == Role.Worker, cancel) ?? throw Problem.NotFound();
@@ -61,7 +74,7 @@ public static class AccountEndpoints
     private static async Task<SignedIn> CreateTeamAsync(NewTeam body, AppDb db, TimeProvider time, CancellationToken cancel)
     {
         Problem.Check(body);
-        var team = new Team { Name = body.Team.Trim(), Code = NewCode(), CreatedAt = time.GetUtcNow().UtcDateTime };
+        var team = new Team { Name = body.Team.Trim(), Code = NewCode(), RequestKey = Tokens.Random(12), CreatedAt = time.GetUtcNow().UtcDateTime };
         db.Teams.Add(team);
         return await AddMemberAsync(db, team, body.Name, body.Email, body.Password, Role.Manager, time, cancel);
     }
@@ -109,7 +122,8 @@ public static class AccountEndpoints
     private static async Task<SignedIn> DemoAsync(DemoRole body, AppDb db, TimeProvider time, CancellationToken cancel)
     {
         if (await db.Teams.CountAsync(x => x.IsDemo, cancel) >= MostDemos) throw new Problem(503, "Too many people try the demo now. Come back later, or create a team.");
-        var (manager, worker) = DemoTeam.Add(db, time.GetUtcNow().UtcDateTime, NobodysHash);
+        Problem.Check(body);
+        var (manager, worker) = DemoTeam.Add(db, time.GetUtcNow().UtcDateTime, TimeSpan.FromMinutes(body.Offset), NobodysHash);
         var id = body.Role == Role.Manager ? manager : worker;
         var token = AddSession(db, id, time);
         await db.SaveChangesAsync(cancel);
@@ -131,7 +145,7 @@ public static class AccountEndpoints
     }
 
     private static Task<MeAnswer> DescribeAsync(AppDb db, Guid id, CancellationToken cancel) =>
-        db.Members.Where(x => x.Id == id).Select(x => new MeAnswer(x.Id, x.Name, x.Email, x.Role, x.Team!.Name, x.Role == Role.Manager ? x.Team.Code : null, x.Team.IsDemo)).SingleAsync(cancel);
+        db.Members.Where(x => x.Id == id).Select(x => new MeAnswer(x.Id, x.Name, x.Email, x.Role, x.Team!.Name, x.Role == Role.Manager ? x.Team.Code : null, x.Role == Role.Manager ? "/t/" + x.Team.RequestKey : null, x.Team.IsDemo)).SingleAsync(cancel);
 
     private static async Task<IResult> DeleteAsync(Me me, AppDb db, CancellationToken cancel)
     {
