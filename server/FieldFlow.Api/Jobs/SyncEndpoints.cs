@@ -14,10 +14,11 @@ public static class SyncEndpoints
     public sealed record Refused(Guid Id, string Reason);
     public sealed record EventAnswer(Guid Id, string By, EventKind Kind, DateTime At, string? Text, double? Latitude, double? Longitude);
     public sealed record PhotoAnswer(Guid Id, string Url);
-    public sealed record JobAnswer(Guid Id, int Number, Guid? MemberId, JobStatus Status, string Title, string Customer, string Address, string? Phone, string? Details, DateOnly PlannedFor, TimeOnly? PlannedTime, List<CheckItem> Checklist,
-        DateTime? StartedAt, DateTime? DoneAt, string? Summary, string? SignedBy, string? Signature, string? Report, IEnumerable<EventAnswer> Events, IEnumerable<PhotoAnswer> Photos);
-    public sealed record MemberAnswer(Guid Id, string Name, Role Role);
-    public sealed record Answer(long Version, List<JobAnswer> Jobs, List<Guid> Gone, List<Refused> Refused, List<MemberAnswer> Members);
+    public sealed record JobAnswer(Guid Id, int Number, Guid? MemberId, JobStatus Status, JobType Type, bool IsUrgent, bool IsRequest, int Minutes, List<string> Needs, Guid? AssetId, string Title, string Customer, string Address, double? Latitude, double? Longitude, string? Phone, string? Details, DateOnly PlannedFor, TimeOnly? PlannedTime, List<CheckItem> Checklist, List<Material> Materials,
+        DateTime? AcceptedAt, DateTime? LeftAt, DateTime? ArrivedAt, WaitsFor? WaitsFor, DateTime? StartedAt, DateTime? DoneAt, string? Summary, string? SignedBy, string? Signature, string Page, int? Stars, string? Opinion, IEnumerable<EventAnswer> Events, IEnumerable<PhotoAnswer> Photos);
+    public sealed record MemberAnswer(Guid Id, string Name, Role Role, List<JobType> Skills, List<string> Tools, DateOnly? AwayUntil, double? Latitude, double? Longitude, DateTime? SeenAt);
+    public sealed record Answer(long Version, List<JobAnswer> Jobs, List<Guid> Gone, List<Refused> Refused, List<MemberAnswer> Members, List<AssetAnswer> Assets);
+    public sealed record AssetAnswer(Guid Id, JobType Type, string Name, string Customer, string Address, string? Serial, DateOnly? InstalledOn, DateOnly? WarrantyUntil, int? EveryMonths, string? Notes);
 
     private const int MostActions = 100, MostBytes = 1_500_000, MostTeamPhotos = 200;
     private static readonly TimeSpan OldJobs = TimeSpan.FromDays(60);
@@ -52,12 +53,15 @@ public static class SyncEndpoints
         if (me.Role == Role.Worker) changed = changed.Where(x => x.MemberId == me.Id);
         var oldest = DateOnly.FromDateTime(now - OldJobs);
         if (since == 0) changed = changed.Where(x => x.PlannedFor >= oldest || x.Status == JobStatus.Open || x.Status == JobStatus.Started);
-        var jobs = await changed.OrderBy(x => x.PlannedFor).Take(1000).Select(x => new JobAnswer(x.Id, x.Number, x.MemberId, x.Status, x.Title, x.Customer, x.Address, x.Phone, x.Details, x.PlannedFor, x.PlannedTime, x.Checklist,
-            x.StartedAt, x.DoneAt, x.Summary, x.SignedBy, x.Signature, x.ReportKey == null ? null : "/r/" + x.ReportKey,
+        var jobs = await changed.OrderBy(x => x.PlannedFor).Take(1000).Select(x => new JobAnswer(x.Id, x.Number, x.MemberId, x.Status, x.Type, x.IsUrgent, x.IsRequest, x.Minutes, x.Needs, x.AssetId, x.Title, x.Customer, x.Address, x.Latitude, x.Longitude, x.Phone, x.Details, x.PlannedFor, x.PlannedTime, x.Checklist, x.Materials,
+            x.AcceptedAt, x.LeftAt, x.ArrivedAt, x.WaitsFor, x.StartedAt, x.DoneAt, x.Summary, x.SignedBy, x.Signature, "/r/" + x.PageKey, x.Stars, x.Opinion,
             x.Events.OrderBy(e => e.At).ThenBy(e => e.Id).Select(e => new EventAnswer(e.Id, e.MemberName, e.Kind, e.At, e.Text, e.Latitude, e.Longitude)),
             x.Photos.OrderBy(p => p.ReceivedAt).Select(p => new PhotoAnswer(p.Id, "/api/photos/" + p.Id + "/" + p.Key)))).ToListAsync(cancel);
-        var members = await db.Members.Where(x => x.TeamId == me.TeamId && (me.Role == Role.Manager || x.Id == me.Id)).OrderBy(x => x.Name).Select(x => new MemberAnswer(x.Id, x.Name, x.Role)).ToListAsync(cancel);
-        return new(version, jobs, gone, refused, members);
+        var members = await db.Members.Where(x => x.TeamId == me.TeamId && (me.Role == Role.Manager || x.Id == me.Id)).OrderBy(x => x.Name).Select(x => new MemberAnswer(x.Id, x.Name, x.Role, x.Skills, x.Tools, x.AwayUntil, x.Latitude, x.Longitude, x.SeenAt)).ToListAsync(cancel);
+        // A worker sees only the devices of their own jobs.
+        var assets = await db.Assets.Where(x => x.TeamId == me.TeamId && (me.Role == Role.Manager || db.Jobs.Any(job => job.AssetId == x.Id && job.MemberId == me.Id))).OrderBy(x => x.Customer).ThenBy(x => x.Name)
+            .Select(x => new AssetAnswer(x.Id, x.Type, x.Name, x.Customer, x.Address, x.Serial, x.InstalledOn, x.WarrantyUntil, x.EveryMonths, x.Notes)).ToListAsync(cancel);
+        return new(version, jobs, gone, refused, members, assets);
     }
 
     private static async Task<string?> HandleAsync(AppDb db, Me me, FieldAction action, DateTime now, CancellationToken cancel)
@@ -80,6 +84,8 @@ public static class SyncEndpoints
         foreach (var entry in db.ChangeTracker.Entries<JobEvent>().Where(x => x.Entity.Id == action.Id)) entry.State = EntityState.Added;
         db.HandledActions.Add(new() { Id = action.Id, MemberId = me.Id, At = now });
         await db.SaveChangesAsync(cancel);
+        // At the customer, nobody has to know the place any more.
+        if (action.Kind is ActionKind.Arrive or ActionKind.Start or ActionKind.Finish) await LiveEndpoints.ForgetPlaceAsync(db, me.Id, cancel);
         await transaction.CommitAsync(cancel);
         return null;
 
