@@ -2,7 +2,9 @@
 
 **The job list for people who work outside, also where there is no signal.**
 
-A plumber works in a cellar, and an app that needs the internet is useless there. FieldFlow keeps the jobs on the phone. The worker starts a job, ticks points, writes notes, takes photos and lets the customer sign. When the signal is back, the phone sends everything to the office.
+A plumber works in a cellar, and an app that needs the internet is useless there. FieldFlow keeps the jobs on the phone. When the signal is back, the phone sends everything to the office. The office plans the day on a board or a map, and the customer sees who comes.
+
+**[Open the live demo](https://fieldflow-g0ja.onrender.com)**. You can try it as the office or as a worker, without an account. The free server sleeps when nobody uses it, so the first page can take a minute.
 
 ![The start page of FieldFlow](docs/images/start.webp)
 
@@ -10,34 +12,81 @@ A plumber works in a cellar, and an app that needs the internet is useless there
 
 **The worker**, on a phone:
 
-- sees the jobs of the day, with the way there and the phone number of the customer
-- starts and finishes a job, and the time and place are saved
-- ticks a checklist, writes notes and takes photos
+- accepts a job, drives, arrives, works, waits for parts and finishes, with every time saved
+- ticks points, writes notes, takes photos and writes down the material
 - gets the signature of the customer with a finger
+- does all of this without a signal too
 
 **The office**, on a computer or a phone:
 
-- plans jobs and gives them to workers
-- sees who works where, with every note and photo
-- sends the customer a report that can be printed
+- pulls jobs to a person and a time, for a day or a week, and sees when two of them overlap
+- sees the jobs on the map, and the worker who is on the way, if they allow it
+- gets a recommendation for the best person, **with the reasons**. The office always decides
+- gets news about the work a moment later, without reloading the page
+- keeps devices with their history, warranty, next service and a QR code
+- sees reports about time, stars and jobs, and saves them as a table
 
-<details><summary><b>Show picture: the phone without a signal</b></summary><br>
+**The customer**, without an account:
 
-![The list, a job that waits for the connection, and the signature](docs/images/phone.webp)
+- asks for a visit on the page of the company
+- follows the visit, writes to the team and reads the answer
+- gets the report with photos, material and signature, and gives stars
+
+![Four steps on a phone: the day, what the customer sees, the work, and the signature](docs/images/phone.webp)
+
+<details><summary><b>Show picture: the board for a day</b></summary><br>
+
+![A column for each worker, with the jobs at their hours](docs/images/board.webp)
 
 </details>
-<details><summary><b>Show picture: the office</b></summary><br>
+<details><summary><b>Show picture: who fits best, and why</b></summary><br>
 
-![The list of all jobs beside one job](docs/images/office.webp)
+![Two workers with the reasons for and against them](docs/images/advice.webp)
+
+</details>
+<details><summary><b>Show picture: the map</b></summary><br>
+
+![The jobs of the day on the map of Prishtina](docs/images/map.webp)
+
+</details>
+<details><summary><b>Show picture: the start page of the office</b></summary><br>
+
+![What needs a look, the team, the map and the news](docs/images/office.webp)
+
+</details>
+<details><summary><b>Show picture: a device with its code</b></summary><br>
+
+![A boiler with its warranty, service and QR code](docs/images/device.webp)
+
+</details>
+<details><summary><b>Show picture: reports</b></summary><br>
+
+![Numbers, bars for each day, and a table with each person](docs/images/reports.webp)
 
 </details>
 <details><summary><b>Show picture: the report for the customer</b></summary><br>
 
-![The report with times and signature](docs/images/report.webp)
+![The report with times and material](docs/images/report.webp)
 
 </details>
 
-The company and the customers in the pictures are made up.
+The company, the customers and the numbers in the pictures are made up.
+
+## The parts
+
+```mermaid
+flowchart LR
+  subgraph App["One app: iOS, Android, browser"]
+    Q[Queue on the phone] --- V[Pages]
+    R[Recommendation] --- V
+  end
+  C[Page for the customer] -->|form| API
+  Q -->|what somebody did| API[ASP.NET Core API]
+  API -->|changes since version 41| Q
+  API --> DB[(PostgreSQL)]
+  API -->|address to place| N[OpenStreetMap search]
+  V -->|map pictures| T[OpenStreetMap tiles]
+```
 
 ## How it works without a signal
 
@@ -63,14 +112,19 @@ The phone doesn't send a changed job. It sends **what somebody did**: "started a
 | The office cancelled the job in the meantime | The server refuses the action and says why. The phone shows it, with the words that were written |
 | The phone is switched off | The queue is saved after every tap, before anything is sent |
 
-The rules are in [`Actions.cs`](server/FieldFlow.Api/Jobs/Actions.cs), and the memory of the phone is in [`memory.ts`](app/src/core/memory.ts). Both work without a database or a screen, so they are easy to test.
+**News without reloading.** The app asks "is there anything after version 41?" and the server waits with its answer until something happens, or for 25 seconds. That needs no second connection and works behind every proxy.
+
+**The recommendation** is a short function, [`advice.ts`](app/src/core/advice.ts), not an AI. It gives points for skills, tools, free hours and a short way, and takes points for a clash or a day off. The page shows each reason, so nobody has to believe a number.
+
+The rules for actions are in [`Actions.cs`](server/FieldFlow.Api/Jobs/Actions.cs), and the memory of the phone is in [`memory.ts`](app/src/core/memory.ts). Both work without a database or a screen, so they are easy to test.
 
 ## Security
 
 - A worker gets only their own jobs from the server. The app doesn't have to hide anything.
 - The token is kept in the keychain of the phone. The server saves only its hash. In a browser it is in the local storage, and a strict content security policy allows no foreign scripts.
 - Photos and reports have long random addresses, because the customer has no account.
-- The place is saved only when a job starts and ends, if the worker allows it. Nobody is followed in between.
+- The place is saved when a worker leaves, arrives, starts and finishes, if they allow it. The office can follow them only between “I’m on my way” and “I’m here”, only if the worker switches it on in that job, and only the last place is kept.
+- The form for customers has a trap for spam programs and a limit per minute.
 - Passwords are hashed, and sign-ins are limited per minute.
 
 ## Built with
@@ -79,10 +133,10 @@ React Native, Expo, TypeScript, C#, ASP.NET Core 10, Entity Framework Core, Post
 
 | Folder | Content |
 |---|---|
-| `app/src/core` | The queue and the days, without a screen |
-| `app/src/platform` | What a phone and a browser do differently: photos, token, place |
+| `app/src/core` | The queue, the recommendation, clashes, reports and the map, without a screen |
+| `app/src/platform` | What a phone and a browser do differently: photos, token, place, pulling jobs |
 | `app/src/app`, `app/src/parts` | The pages and their parts |
-| `server/FieldFlow.Api` | Accounts, jobs, sync and the report |
+| `server/FieldFlow.Api` | Accounts, jobs, sync, devices and the pages for customers |
 
 ## Run it
 
@@ -111,7 +165,18 @@ Tests: `dotnet test server/FieldFlow.Tests` needs PostgreSQL (`TEST_DATABASE`), 
 
 ## Limits
 
-The app sends its queue while it is open, not in the background. Photos are made smaller, to 1400 pixels, and are stored in the database, which is enough for small teams. A forgotten password can't be reset yet, because the server sends no emails. The browser tests use the web version. For iOS and Android, the tests only check that the app can be built.
+- The app sends its queue and its place while it is open, not in the background. There are no push messages to a closed phone.
+- Drive times are a guess from the distance, not from the streets or the traffic.
+- Waiting requests are kept in the memory of one server. More servers would need PostgreSQL `LISTEN/NOTIFY` for that.
+- Photos are made smaller, to 1400 pixels, and are stored in the database, which is enough for small teams.
+- A forgotten password can't be reset yet, because the server sends no emails.
+- Dates on the page for the customer are in UTC.
+- The browser tests use the web version. For iOS and Android, the tests only check that the app can be built.
+- The public map and address search of OpenStreetMap are made for light use. A big company needs its own.
+
+## Photos and maps
+
+The photos are from Flickr under [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/), cut and made smaller: [technician](https://www.flickr.com/photos/dertrauringjuwelier/5182170712) by trauringjuwelier, [workshop](https://www.flickr.com/photos/navcent/17642884896) by U.S. Naval Forces Central Command, [drop](https://www.flickr.com/photos/pshan427/764271537) by pshutterbug, [van](https://www.flickr.com/photos/kelvynskee/9680000510) by Kelvyn Skee, [boiler](https://www.flickr.com/photos/archiefalkmaar/21664912662) by Regionaal Archief Alkmaar, [hands](https://www.flickr.com/photos/icpigallery/8169582170) by Interlocking Concrete Pavement Institute, [sink](https://www.flickr.com/photos/hanataro/689823158) by Lonnie and [kitchen](https://www.flickr.com/photos/homesower/8394124620) by Joffre Essley. Maps: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 
 ---
 
