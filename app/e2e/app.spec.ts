@@ -38,6 +38,8 @@ test("a worker does a whole job without a connection", async ({ browser }) => {
 
   await context.setOffline(true);
   await page.getByRole("link", { name: /Install a water heater/ }).click();
+  // The first page has the same button, so the job has to be open.
+  await expect(page.getByRole("heading", { level: 1, name: "Install a water heater" })).toBeVisible();
   await page.getByRole("button", { name: "Accept the job" }).click();
   await page.getByRole("button", { name: "I’m on my way" }).click();
   await page.getByRole("button", { name: "I’m here" }).click({ timeout: 10_000 });
@@ -118,6 +120,9 @@ test("a team starts, and the office cancels a job while the worker is away", asy
   await office.getByLabel("Password").fill("a long password");
   await look(office, "wide-sign-in");
   await office.getByRole("button", { name: "Create the team" }).click();
+  // The browser goes back to the first page a moment after the menu can be seen.
+  await office.waitForURL("/");
+  await expect(office.getByRole("heading", { level: 1, name: /Mira/ })).toBeVisible();
   await office.getByRole("link", { name: "Team", exact: true }).click();
   const code = (await office.getByText(/^[A-Z0-9]{8}$/).textContent())!;
   await look(office, "wide-team");
