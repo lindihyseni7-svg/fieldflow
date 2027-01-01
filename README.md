@@ -4,7 +4,9 @@
 
 A plumber works in a cellar, and an app that needs the internet is useless there. FieldFlow keeps the jobs on the phone. When the signal is back, the phone sends everything to the office. The office plans the day on a board or a map, and the customer sees who comes.
 
-**[Open the live demo](https://fieldflow-g0ja.onrender.com)**. You can try it as the office or as a worker, without an account. The free server sleeps when nobody uses it, so the first page can take a minute.
+<a href="https://fieldflow-g0ja.onrender.com"><img src="docs/live.svg" alt="Open the live site" width="330"></a>
+
+*The free server sleeps when nobody uses it, so the first page can need up to a minute to load. After that it is fast. Try it as the office or as a worker, without an account.*
 
 ![The start page of FieldFlow](docs/images/start.webp)
 
