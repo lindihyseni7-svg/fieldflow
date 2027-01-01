@@ -181,3 +181,5 @@ The photos are from Flickr under [CC BY 2.0](https://creativecommons.org/license
 ---
 
 Created by [Arlind Hyseni](https://arlindhyseni.online)
+
+[MIT License](LICENSE). The photos keep their own licence, CC BY 2.0.
